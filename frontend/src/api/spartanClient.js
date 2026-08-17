@@ -110,4 +110,65 @@ export async function checkHealth() {
   }
 }
 
+/**
+ * @typedef {object} CatalogEntry
+ * @property {string} algorithm
+ * @property {string} category
+ * @property {string} status
+ * @property {string} severity
+ * @property {string} family
+ * @property {number|null} keySize
+ * @property {string} quantumRisk
+ * @property {string} classicalRisk
+ * @property {string} description
+ * @property {string} recommendation
+ */
+
+/**
+ * @typedef {object} CatalogList
+ * @property {number} count
+ * @property {CatalogEntry[]} algorithms
+ */
+
+/**
+ * GET /api/catalog/algorithms — fetch the v0.1 algorithm catalog.
+ * @returns {Promise<{ ok: true, data: CatalogList } | { ok: false, error: { message: string, status?: number } }>}
+ */
+export async function listAlgorithms() {
+  const url = `${resolveBaseUrl().replace(/\/+$/, '')}/api/catalog/algorithms`;
+  let res;
+  try {
+    res = await fetch(url, { method: 'GET' });
+  } catch (_err) {
+    return { ok: false, error: { message: buildMessage(0, null), status: 0 } };
+  }
+
+  const text = await res.text();
+  let body = null;
+  try {
+    if (text) body = JSON.parse(text);
+  } catch (_e) {
+    body = null;
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: {
+        message: buildMessage(res.status, body),
+        status: res.status,
+      },
+    };
+  }
+
+  if (!body || !Array.isArray(body.algorithms)) {
+    return {
+      ok: false,
+      error: { message: 'Catalog response was malformed.' },
+    };
+  }
+
+  return { ok: true, data: body };
+}
+
 export const __testing = { resolveBaseUrl, buildMessage };
