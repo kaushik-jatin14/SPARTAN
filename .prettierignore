@@ -1,0 +1,10 @@
+node_modules
+dist
+build
+out
+coverage
+.cache
+.vite
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
