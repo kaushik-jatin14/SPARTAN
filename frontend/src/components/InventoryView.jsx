@@ -1,5 +1,47 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import SeverityBadge from './SeverityBadge.jsx';
+import LoadingIndicator from './LoadingIndicator.jsx';
+import ErrorBanner from './ErrorBanner.jsx';
+import { listInventory, addInventory } from '../api/spartanClient.js';
+
+/**
+ * Map the catalog's max-severity classification onto a severity string the
+ * UI understands. The backend now returns id/target/type/algorithms; the
+ * "max severity" we show is derived from the algorithms on each row using
+ * the v0.1 catalog lookup on the server side (for v0.1 we approximate on
+ * the client via a small table; this keeps the existing UI contract while
+ * the inventory payload only carries the canonical fields).
+ */
+const SEVERITY_BY_ALG = {
+  'RSA-1024': 'critical',
+  'MD5': 'critical',
+  'SHA-1': 'high',
+  '3DES': 'high',
+  'RSA-2048': 'low',
+  'AES-128': 'info',
+  'AES-256': 'info',
+  'SHA-256': 'info',
+};
+
+const SEVERITY_RANK = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+
+function maxSeverityFor(algorithms) {
+  let best = 'info';
+  for (const alg of algorithms || []) {
+    const sev = SEVERITY_BY_ALG[alg];
+    if (sev && SEVERITY_RANK[sev] < SEVERITY_RANK[best]) best = sev;
+  }
+  return best;
+}
+
+function pqcLabelFor(algorithms) {
+  const has = new Set(algorithms || []);
+  if (has.has('RSA-1024') || has.has('MD5')) return 'Vulnerable (RSA-1024 / MD5)';
+  if (has.has('3DES') || has.has('SHA-1')) return 'Legacy / Deprecated';
+  if (has.has('RSA-2048')) return 'Transition Required by 2030';
+  if (has.size === 0) return 'PQC Evaluation Pending';
+  return 'Post-Quantum Aware';
+}
 
 export default function InventoryView({ report, onScanTarget }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -7,128 +49,115 @@ export default function InventoryView({ report, onScanTarget }) {
   const [newAssetTarget, setNewAssetTarget] = useState('');
   const [newAssetAlgs, setNewAssetAlgs] = useState('RSA-1024, AES-256');
 
-  // Initial session inventory built from report or sample data
-  const [sessionAssets, setSessionAssets] = useState([
-    {
-      id: 'asset-1',
-      target: 'host:example.com',
-      type: 'Domain / TLS Host',
-      algorithms: ['RSA-1024', 'AES-256', 'MD5'],
-      maxSeverity: 'critical',
-      pqcStatus: 'Vulnerable (RSA-1024)',
-      lastScanned: '2026-08-17',
-    },
-    {
-      id: 'asset-2',
-      target: 'lib:openssl-1.0.1',
-      type: 'Software Dependency',
-      algorithms: ['3DES', 'SHA-1'],
-      maxSeverity: 'high',
-      pqcStatus: 'Legacy / Deprecated',
-      lastScanned: '2026-08-17',
-    },
-    {
-      id: 'asset-3',
-      target: 'cert:internal-ca.crt',
-      type: 'Certificate Asset',
-      algorithms: ['RSA-2048', 'SHA-256'],
-      maxSeverity: 'low',
-      pqcStatus: 'Transition Required by 2030',
-      lastScanned: '2026-08-17',
-    },
-  ]);
+  // Server-driven inventory state.
+  const [assets, setAssets] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
 
-  // If a report exists and target isn't in session, merge it dynamically
-  const mergedAssets = useMemo(() => {
-    if (!report || !report.target) return sessionAssets;
-    const exists = sessionAssets.some((a) => a.target === report.target);
-    if (exists) {
-      return sessionAssets.map((a) => {
-        if (a.target === report.target) {
-          const maxSev = report.topPriority ? report.topPriority.severity : 'info';
-          return {
-            ...a,
-            algorithms: report.algorithms || a.algorithms,
-            maxSeverity: maxSev,
-            lastScanned: 'Just now',
-          };
-        }
-        return a;
-      });
+  // Registration state.
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [registerError, setRegisterError] = useState(null);
+
+  // Reload the inventory from the backend.
+  const loadInventory = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    const result = await listInventory();
+    setIsLoading(false);
+    if (result.ok) {
+      setAssets(result.data.assets);
+    } else {
+      setLoadError(result.error);
     }
-    const maxSev = report.topPriority ? report.topPriority.severity : 'info';
+  }, []);
+
+  useEffect(() => {
+    // The mount-fetch pattern triggers an unavoidable setState cascade; the
+    // data layer owns the request, not the render cycle.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadInventory();
+  }, [loadInventory]);
+
+  // If a fresh report exists for a target that isn't in the server list,
+  // surface it as a derived asset (same UX as before, but only for display).
+  const displayAssets = useMemo(() => {
+    if (!report || !report.target) return assets;
+    const exists = assets.some((a) => a.target === report.target);
+    if (exists) return assets;
     return [
       {
         id: `scanned-${report.target}`,
         target: report.target,
         type: 'Scanned Asset',
         algorithms: report.algorithms || [],
-        maxSeverity: maxSev,
-        pqcStatus: report.algorithms?.some((a) => a.startsWith('RSA') || a === '3DES')
-          ? 'Post-Quantum Migration Needed'
-          : 'PQC Evaluation Pending',
-        lastScanned: 'Just now',
+        registeredAt: null,
       },
-      ...sessionAssets,
+      ...assets,
     ];
-  }, [report, sessionAssets]);
+  }, [report, assets]);
 
   const filteredAssets = useMemo(() => {
-    return mergedAssets.filter((asset) => {
-      const matchesSearch =
-        asset.target.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        asset.algorithms.some((alg) => alg.toLowerCase().includes(searchTerm.toLowerCase()));
-      const matchesSev =
-        severityFilter === 'all' ||
-        asset.maxSeverity.toLowerCase() === severityFilter.toLowerCase();
-      return matchesSearch && matchesSev;
-    });
-  }, [mergedAssets, searchTerm, severityFilter]);
+    const q = searchTerm.trim().toLowerCase();
+    return displayAssets
+      .map((asset) => ({
+        ...asset,
+        maxSeverity: maxSeverityFor(asset.algorithms),
+        pqcStatus: pqcLabelFor(asset.algorithms),
+      }))
+      .filter((asset) => {
+        const matchesSearch =
+          !q ||
+          asset.target.toLowerCase().includes(q) ||
+          (asset.algorithms || []).some((alg) => alg.toLowerCase().includes(q));
+        const matchesSev =
+          severityFilter === 'all' ||
+          (asset.maxSeverity || '').toLowerCase() === severityFilter.toLowerCase();
+        return matchesSearch && matchesSev;
+      });
+  }, [displayAssets, searchTerm, severityFilter]);
 
   const handleAddAsset = useCallback(
-    (e) => {
+    async (e) => {
       e.preventDefault();
-      if (!newAssetTarget.trim()) return;
+      const target = newAssetTarget.trim();
+      if (!target) {
+        setRegisterError({ message: 'Please enter a non-empty asset target.' });
+        return;
+      }
       const algList = newAssetAlgs
         .split(',')
         .map((a) => a.trim())
         .filter(Boolean);
 
-      const newEntry = {
-        id: `asset-${Date.now()}`,
-        target: newAssetTarget.trim(),
+      setIsSubmitting(true);
+      setRegisterError(null);
+      const result = await addInventory({
+        target,
         type: 'Custom Registered Asset',
-        algorithms: algList.length > 0 ? algList : ['AES-128'],
-        maxSeverity: algList.some((a) => a === 'RSA-1024' || a === 'MD5')
-          ? 'critical'
-          : algList.some((a) => a === 'SHA-1' || a === '3DES')
-            ? 'high'
-            : 'info',
-        pqcStatus: 'Session Memory Object',
-        lastScanned: 'Not yet scanned',
-      };
-      setSessionAssets((prev) => [newEntry, ...prev]);
-      setNewAssetTarget('');
+        algorithms: algList,
+      });
+      setIsSubmitting(false);
+
+      if (result.ok) {
+        // Update the displayed inventory from the backend response — no
+        // page reload required. The server's response is the source of
+        // truth.
+        setAssets((prev) => [...prev, result.data]);
+        setNewAssetTarget('');
+      } else {
+        setRegisterError(result.error);
+      }
     },
     [newAssetTarget, newAssetAlgs],
   );
 
   return (
     <div className="view-container inventory-view">
-      <div className="api-notice-banner">
-        <span className="notice-badge">API Contract Note</span>
-        <p>
-          Cryptographic asset inventory currently tracks state in local session memory. Backend API
-          persistence endpoints (e.g. <code>GET /api/inventory</code>,{' '}
-          <code>POST /api/inventory</code>) will be connected when added by the backend agent.
-        </p>
-      </div>
-
       <header className="view-header">
         <h2>Cryptographic Asset Inventory</h2>
         <p>
           Track systems, libraries, and certificates alongside associated cryptographic algorithms
-          and risk profiles.
+          and risk profiles. Sourced live from <code>GET /api/inventory</code>.
         </p>
       </header>
 
@@ -163,70 +192,90 @@ export default function InventoryView({ report, onScanTarget }) {
         </div>
       </div>
 
-      <section className="card inventory-table-card">
-        <div className="table-responsive">
-          <table className="inventory-table">
-            <thead>
-              <tr>
-                <th>Target Asset</th>
-                <th>Asset Type</th>
-                <th>Observed Algorithms</th>
-                <th>Max Risk Level</th>
-                <th>Post-Quantum Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAssets.length === 0 ? (
+      {isLoading ? <LoadingIndicator label="Loading inventory…" /> : null}
+
+      {loadError && !isLoading ? (
+        <ErrorBanner
+          error={loadError}
+          onRetry={loadInventory}
+          onDismiss={() => setLoadError(null)}
+        />
+      ) : null}
+
+      {!isLoading && !loadError ? (
+        <section className="card inventory-table-card">
+          <div className="table-responsive">
+            <table className="inventory-table">
+              <thead>
                 <tr>
-                  <td colSpan={6} className="text-center muted padding-xl">
-                    No matching assets found in inventory.
-                  </td>
+                  <th>Target Asset</th>
+                  <th>Asset Type</th>
+                  <th>Observed Algorithms</th>
+                  <th>Max Risk Level</th>
+                  <th>Post-Quantum Status</th>
+                  <th>Actions</th>
                 </tr>
-              ) : (
-                filteredAssets.map((asset) => (
-                  <tr key={asset.id}>
-                    <td>
-                      <code className="asset-target">{asset.target}</code>
-                    </td>
-                    <td className="muted">{asset.type}</td>
-                    <td>
-                      <div className="alg-chips-compact">
-                        {asset.algorithms.map((alg) => (
-                          <span key={alg} className="alg-chip-small">
-                            {alg}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td>
-                      <SeverityBadge severity={asset.maxSeverity} />
-                    </td>
-                    <td>
-                      <span className="pqc-tag">{asset.pqcStatus}</span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onScanTarget(asset.target, asset.algorithms)}
-                      >
-                        Analyze &rarr;
-                      </button>
+              </thead>
+              <tbody>
+                {filteredAssets.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="text-center muted padding-xl">
+                      No matching assets found in inventory.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                ) : (
+                  filteredAssets.map((asset) => (
+                    <tr key={asset.id}>
+                      <td>
+                        <code className="asset-target">{asset.target}</code>
+                      </td>
+                      <td className="muted">{asset.type}</td>
+                      <td>
+                        <div className="alg-chips-compact">
+                          {(asset.algorithms || []).map((alg) => (
+                            <span key={alg} className="alg-chip-small">
+                              {alg}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td>
+                        <SeverityBadge severity={asset.maxSeverity} />
+                      </td>
+                      <td>
+                        <span className="pqc-tag">{asset.pqcStatus}</span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onScanTarget(asset.target, asset.algorithms)}
+                        >
+                          Analyze &rarr;
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <section className="card add-asset-card">
         <h3>Register New Inventory Asset</h3>
         <p className="card-subtitle">
-          Register a local asset and its observed algorithms into session state.
+          Persist a local asset and its observed algorithms to the SPARTAN inventory.
         </p>
+
+        {registerError ? (
+          <ErrorBanner
+            error={registerError}
+            onDismiss={() => setRegisterError(null)}
+          />
+        ) : null}
+
         <form onSubmit={handleAddAsset} className="add-asset-form">
           <div className="form-group">
             <label htmlFor="new-target">Target ID / Asset Name</label>
@@ -237,6 +286,7 @@ export default function InventoryView({ report, onScanTarget }) {
               value={newAssetTarget}
               onChange={(e) => setNewAssetTarget(e.target.value)}
               required
+              disabled={isSubmitting}
             />
           </div>
           <div className="form-group">
@@ -247,10 +297,11 @@ export default function InventoryView({ report, onScanTarget }) {
               placeholder="e.g. RSA-2048, SHA-256, AES-256"
               value={newAssetAlgs}
               onChange={(e) => setNewAssetAlgs(e.target.value)}
+              disabled={isSubmitting}
             />
           </div>
-          <button type="submit" className="btn btn-secondary">
-            Register Asset
+          <button type="submit" className="btn btn-secondary" disabled={isSubmitting}>
+            {isSubmitting ? 'Registering…' : 'Register Asset'}
           </button>
         </form>
       </section>

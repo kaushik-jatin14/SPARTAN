@@ -171,4 +171,111 @@ export async function listAlgorithms() {
   return { ok: true, data: body };
 }
 
+/**
+ * @typedef {object} InventoryAsset
+ * @property {string} id
+ * @property {string} target
+ * @property {string} type
+ * @property {string[]} algorithms
+ * @property {string} registeredAt
+ *
+ * @typedef {object} InventoryList
+ * @property {number} count
+ * @property {InventoryAsset[]} assets
+ */
+
+/**
+ * @typedef {object} InventoryAddInput
+ * @property {string} target
+ * @property {string} [type]
+ * @property {string[]} [algorithms]
+ */
+
+/**
+ * GET /api/inventory — fetch every registered asset from the backend.
+ * @returns {Promise<{ ok: true, data: InventoryList } | { ok: false, error: { message: string, status?: number } }>}
+ */
+export async function listInventory() {
+  const url = `${resolveBaseUrl().replace(/\/+$/, '')}/api/inventory`;
+  let res;
+  try {
+    res = await fetch(url, { method: 'GET' });
+  } catch (_err) {
+    return { ok: false, error: { message: buildMessage(0, null), status: 0 } };
+  }
+
+  const text = await res.text();
+  let body = null;
+  try {
+    if (text) body = JSON.parse(text);
+  } catch (_e) {
+    body = null;
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: {
+        message: buildMessage(res.status, body),
+        status: res.status,
+      },
+    };
+  }
+
+  if (!body || !Array.isArray(body.assets)) {
+    return {
+      ok: false,
+      error: { message: 'Inventory response was malformed.' },
+    };
+  }
+
+  return { ok: true, data: body };
+}
+
+/**
+ * POST /api/inventory — register a new asset with the backend.
+ * @param {InventoryAddInput} input
+ * @returns {Promise<{ ok: true, data: InventoryAsset } | { ok: false, error: { message: string, status?: number } }>}
+ */
+export async function addInventory(input) {
+  const url = `${resolveBaseUrl().replace(/\/+$/, '')}/api/inventory`;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input || {}),
+    });
+  } catch (_err) {
+    return { ok: false, error: { message: buildMessage(0, null), status: 0 } };
+  }
+
+  const text = await res.text();
+  let body = null;
+  try {
+    if (text) body = JSON.parse(text);
+  } catch (_e) {
+    body = null;
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: {
+        message: buildMessage(res.status, body),
+        status: res.status,
+      },
+    };
+  }
+
+  if (!body || typeof body !== 'object' || typeof body.id !== 'string') {
+    return {
+      ok: false,
+      error: { message: 'Inventory add response was malformed.' },
+    };
+  }
+
+  return { ok: true, data: body };
+}
+
 export const __testing = { resolveBaseUrl, buildMessage };

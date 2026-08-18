@@ -11,6 +11,7 @@ const analysisRouter = require('./routes/analysis.routes');
 const scanRouter = require('./routes/scan.routes');
 const catalogRouter = require('./routes/catalog.routes');
 const dsaRouter = require('./routes/dsa.routes');
+const inventoryRouter = require('./routes/inventory.routes');
 
 /**
  * Build the Express application.
@@ -50,6 +51,9 @@ function createApp() {
 
   // Algorithm catalog endpoints (GET /api/catalog/algorithms).
   app.use('/api', catalogRouter);
+
+  // Inventory endpoints (GET /api/inventory, POST /api/inventory).
+  app.use('/api', inventoryRouter);
 
   // DSA demonstration endpoint (GET /api/dsa/demo).
   app.use('/api', dsaRouter);
