@@ -31,15 +31,25 @@ function App() {
 
   // Probe backend reachability on mount so the header status reflects reality.
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const result = await checkHealth();
-      if (!cancelled) setHealth(result);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  let cancelled = false;
+
+  const checkBackend = async () => {
+    const result = await checkHealth();
+
+    if (!cancelled) {
+      setHealth(result);
+    }
+  };
+
+  checkBackend();
+
+  const interval = setInterval(checkBackend, 10000);
+
+  return () => {
+    cancelled = true;
+    clearInterval(interval);
+  };
+}, []);
 
   const handleToggleObservation = useCallback((algorithm) => {
     setSelected((prev) =>
