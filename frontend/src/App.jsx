@@ -139,7 +139,7 @@ function App() {
         {activeTab === 'analyzer' && (
           <div className="view-container analyzer-view">
             <header className="view-header">
-              <h2>Readiness Analyzer &amp; Local Observation Scanner</h2>
+              <h2>Readiness Analyzer & Local Observation Scanner</h2>
               <p>
                 Configure target observations and execute end-to-end cryptographic risk analysis.
               </p>

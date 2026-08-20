@@ -23,7 +23,6 @@ spartan/
 ## Requirements
 
 - Node.js **v20.6+** (see `.nvmrc`) — `nvm use` to align
-  - `v20.6+` is required so the backend can use `node --env-file=.env`
 - npm v10+ (bundled with Node 20+)
 
 ## Demo on a fresh machine (copy-paste)
@@ -32,10 +31,12 @@ spartan/
 # from the repo root
 nvm use                                       # or: node -v  # should be >= v20.6
 npm install                                   # installs root + all workspace deps
-cp .env.example .env                          # then edit values
 
-# terminal 1: backend (loads .env via --env-file)
+# terminal 1: backend
 cd backend && npm start
+# backend reads PORT, NODE_ENV, CORS_ORIGINS from process.env.
+# For local dev with a .env file, invoke Node explicitly:
+#   cd backend && node --env-file=.env src/index.js
 
 # terminal 2: frontend dev server
 cd frontend && npm run dev
@@ -75,11 +76,16 @@ Per-workspace scripts are also available, e.g.
 
 ## API endpoints
 
-| Method | Path           | Purpose                                 |
-| ------ | -------------- | --------------------------------------- |
-| GET    | `/api/health`  | Liveness probe                          |
-| POST   | `/api/analyze` | Analyze pre-classified findings         |
-| POST   | `/api/scan`    | Local observation scan through detector |
+| Method | Path                                | Purpose                                                                 |
+| ------ | ----------------------------------- | ----------------------------------------------------------------------- |
+| GET    | `/api/health`                       | Liveness/readiness probe                                                |
+| POST   | `/api/analyze`                      | Analyze pre-classified findings                                         |
+| POST   | `/api/scan`                         | Local observation scan through detector and analysis engine             |
+| GET    | `/api/catalog/algorithms`           | Full v0.1 algorithm catalog (optional `?q=` substring filter)           |
+| GET    | `/api/catalog/algorithms/:name`     | Single catalog entry by canonical name (404 if unknown)                 |
+| GET    | `/api/dsa/demo`                     | Deterministic walkthrough of DSA structures used by the analysis engine |
+| GET    | `/api/inventory`                    | List registered cryptographic assets (seeded demo entries on boot)       |
+| POST   | `/api/inventory`                    | Register a new asset (idempotent on target; 409 on duplicate target)    |
 
 Errors are returned as `{ error, message }` JSON with appropriate HTTP
 status. The dashboard never displays raw stack traces.
@@ -93,8 +99,29 @@ status. The dashboard never displays raw stack traces.
 | `CORS_ORIGINS`      | backend  | `http://localhost:5173` |
 | `VITE_API_BASE_URL` | frontend | `http://localhost:3001` |
 
-Copy the root `.env.example` to `.env` (gitignored). Frontend uses its own
-`frontend/.env.example`.
+Backend values are read from `process.env`. For local development, run
+the backend directly with Node's built-in env-file flag (see the demo
+section above). Frontend values are read by Vite at build time from
+`import.meta.env.VITE_*`. Frontend uses its own `frontend/.env.example`.
+
+## Deployment
+
+The v0.1 deployment is split into two independent Render Web Services:
+
+- **Backend** (`backend/src`) — Node/Express. Render's Start Command runs
+  `npm start` from the backend directory. Set `PORT`, `NODE_ENV`, and
+  `CORS_ORIGINS` (comma-separated list of allowed origins, or `*`) as
+  environment variables in the Render dashboard. The health probe at
+  `GET /api/health` returns 200 once the process is up.
+- **Frontend** (`frontend/`) — React/Vite. Render's Build Command runs
+  `npm install && npm run build` and the Start Command runs
+  `npm run preview` against the produced `dist/`. **The build must have
+  `VITE_API_BASE_URL` set to the deployed backend URL** (e.g.
+  `https://<your-backend>.onrender.com`); this value is baked into the
+  static bundle at build time, not at runtime.
+
+Production URLs are configured in your Render dashboard and are not
+pinned in this repository.
 
 ## License
 
